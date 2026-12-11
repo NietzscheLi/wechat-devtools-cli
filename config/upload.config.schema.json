@@ -43,7 +43,7 @@
           "enum": [
             "upload",
             "auto-preview",
-            "watch-preview",
+            "preview",
             "build-npm",
             "reset-fileutils",
             "cache",

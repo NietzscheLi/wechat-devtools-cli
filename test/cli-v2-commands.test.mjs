@@ -41,6 +41,7 @@ test('CLI v2 新增命令构造与全局选项透传正确', () => {
     openArgs({ projectPath: '/p', pureSimulator: true }),
     ['open', '--project', '/p', '--pure-simulator'],
   );
+  assert.deepEqual(openArgs({}), ['open']);
   assert.deepEqual(openOtherArgs('/p'), ['open-other', '--project', '/p']);
   assert.deepEqual(quitArgs(), ['quit']);
   assert.deepEqual(
@@ -62,6 +63,10 @@ test('CLI v2 新增命令构造与全局选项透传正确', () => {
   assert.deepEqual(
     cloudEnvListArgs({ projectPath: '/p' }),
     ['cloud', 'env', 'list', '--project', '/p'],
+  );
+  assert.deepEqual(
+    cloudEnvListArgs({ appid: 'wx0038dc54f33137df', extAppid: 'wx1417dada26fd0e20' }),
+    ['cloud', 'env', 'list', '--appid', 'wx0038dc54f33137df', '--ext-appid', 'wx1417dada26fd0e20'],
   );
   assert.deepEqual(
     cloudFunctionsListArgs({ envId: 'env-1', projectPath: '/p' }),
@@ -88,6 +93,7 @@ test('CLI v2 新增命令构造与全局选项透传正确', () => {
     ['quit', '--port', '18888', '--lang', 'zh', '--debug'],
   );
 
+  assert.equal(shouldCheckLogin('preview', 'remote-only'), true);
   assert.equal(shouldCheckLogin('auto-preview', 'remote-only'), true);
   assert.equal(shouldCheckLogin('cloud', 'remote-only'), true);
   assert.equal(shouldCheckLogin('build-npm', 'remote-only'), false);
@@ -111,7 +117,7 @@ test('discoverCloudFunctions 自动识别 cloudfunctionRoot 下的云函数目�
   assert.equal(discovered.root, path.join(root, 'cloudfunctions'));
 });
 
-test('新增子命令集成测试：auto-preview、build-npm、open、cloud deploy 与全局参数', { concurrency: false }, async (t) => {
+test('官方 CLI v2 子命令集成测试：auto-preview、build-npm、open、cloud 子命令与全局参数', { concurrency: false }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'wx-cli-v2-integration-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const project = path.join(root, 'project');
@@ -151,22 +157,40 @@ exit 0
   assert.match(output, /build-npm --project .*project --compile-type miniprogram/);
   assert.doesNotMatch(output, /^islogin/m);
 
-  // 3. open --pure-simulator
+  // 3. open --pure-simulator 与 open --no-project
   await writeFile(log, '');
   const open = run(['open', '--config', config, '--profile', 'demo', '--pure-simulator'], env);
   assert.equal(open.status, 0, `${open.stdout}\n${open.stderr}`);
   output = await readFile(log, 'utf8');
   assert.match(output, /open --project .*project --pure-simulator/);
 
-  // 4. cloud fn-deploy --env test-env --names fnA,fnB --remote-npm-install
   await writeFile(log, '');
-  const cloud = run([
-    'cloud', '--config', config, '--profile', 'demo',
-    '--cloud-op', 'fn-deploy', '--env', 'test-env', '--names', 'fnA,fnB', '--remote-npm-install',
+  const openBlank = run(['open', '--config', config, '--no-project'], env);
+  assert.equal(openBlank.status, 0, `${openBlank.stdout}\n${openBlank.stderr}`);
+  output = await readFile(log, 'utf8');
+  assert.match(output, /^open$/m);
+
+  // 4. cloud functions deploy -e test-env --names fnA fnB -r
+  await writeFile(log, '');
+  const cloudDeploy = run([
+    'cloud', 'functions', 'deploy',
+    '--config', config, '--profile', 'demo',
+    '-e', 'test-env', '--names', 'fnA', 'fnB', '-r',
   ], env);
-  assert.equal(cloud.status, 0, `${cloud.stdout}\n${cloud.stderr}`);
+  assert.equal(cloudDeploy.status, 0, `${cloudDeploy.stdout}\n${cloudDeploy.stderr}`);
   output = await readFile(log, 'utf8');
   assert.match(output, /cloud functions deploy --env test-env --remote-npm-install --names fnA fnB --project .*project/);
+
+  // 5. cloud env list --appid wx0038dc54f33137df（无需项目目录）
+  await writeFile(log, '');
+  const cloudEnv = run([
+    'cloud', 'env', 'list',
+    '--config', config,
+    '--appid', 'wx0038dc54f33137df',
+  ], env);
+  assert.equal(cloudEnv.status, 0, `${cloudEnv.stdout}\n${cloudEnv.stderr}`);
+  output = await readFile(log, 'utf8');
+  assert.match(output, /cloud env list --appid wx0038dc54f33137df/);
 });
 
 function run(args, env) {

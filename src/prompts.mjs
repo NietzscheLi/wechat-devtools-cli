@@ -38,7 +38,7 @@ export function fail(message) { stderr.write(`${colors.red}[FAIL]${colors.reset}
 export class PromptSession {
   constructor({ input = stdin, output = stdout, errorOutput = stderr, requireTTY = true } = {}) {
     if (requireTTY && !input.isTTY) {
-      throw new Error('交互模式需要真实终端；自动化请使用 --action 或子命令参数模式');
+      throw new Error('交互模式需要真实终端；自动化请使用子命令参数模式（如 upload / preview / cloud）');
     }
     this.input = input;
     this.output = output;

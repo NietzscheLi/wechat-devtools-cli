@@ -33,6 +33,6 @@ test('损坏配置回退默认配置并保留风险警告', async (t) => {
   await writeFile(file, '{broken');
   const loaded = await loadConfig(file);
   assert.equal(loaded.state, 'invalid');
-  assert.deepEqual(loaded.config.projects[0].appids, []);
-  assert.match(loaded.warnings.join('\n'), /回退项目 appid/);
+  assert.deepEqual(loaded.config.projects, []);
+  assert.match(loaded.warnings.join('\n'), /回退默认配置/);
 });

@@ -60,16 +60,11 @@ const cacheChoices = [
   { label: '登录态 (session)', value: 'session', hint: '清除后需重新扫码' },
 ];
 
-const SUBCOMMAND_ACTIONS = new Set([
+const COMMANDS = new Set([
   'upload',
   'auto-preview',
-  'ap',
   'preview',
-  'watch-preview',
-  'watch',
   'build-npm',
-  'npm',
-  'reset',
   'reset-fileutils',
   'cache',
   'open',
@@ -83,7 +78,7 @@ const SUBCOMMAND_ACTIONS = new Set([
   'cloud',
 ]);
 
-const PROJECTLESS_ACTIONS = new Set(['quit', 'login', 'islogin']);
+const PROJECTLESS_COMMANDS = new Set(['quit', 'login', 'islogin']);
 
 let requestedResultJson = '';
 let resultWritten = false;
@@ -142,31 +137,40 @@ async function main() {
     configDir: loaded.configDir,
   });
 
-  const interactiveSubcommand = Boolean(args.subcommand && process.stdin.isTTY && !args.dryRun && !args.resultJson);
-  const interactiveLoop = !args.action;
-  const usePrompts = interactiveLoop || interactiveSubcommand;
+  const interactiveLoop = !args.command;
+  const interactiveCommand = Boolean(args.command && process.stdin.isTTY && !args.dryRun && !args.resultJson);
   const sessionState = { versionChecked: '', loggedIn: false, cloudEnv: '' };
 
   let prompts = null;
   try {
-    prompts = usePrompts ? new PromptSession() : null;
+    prompts = (interactiveLoop || interactiveCommand) ? new PromptSession() : null;
 
     if (!interactiveLoop) {
-      const action = normalizeAction(args.action);
-      const selection = PROJECTLESS_ACTIONS.has(action)
-        ? { name: '(全局)', projectPath: '', profile: null, appid: '' }
-        : await resolveInitialProject({
-            args,
-            config,
-            configDir: loaded.configDir,
-            candidates,
-            prompts: interactiveSubcommand ? prompts : null,
-          });
+      const action = args.command;
+      const skipProject = PROJECTLESS_COMMANDS.has(action)
+        || (action === 'cloud' && Boolean(args.appid) && !args.project && !args.profile)
+        || (action === 'open' && Boolean(args.noProject));
+
+      let selection;
+      if (skipProject) {
+        selection = { name: args.appid || '(全局)', projectPath: '', profile: null, appid: args.appid || '' };
+      } else if (action === 'open' && !args.project && !args.profile && !candidates.some((c) => c.projectPath) && !interactiveCommand) {
+        selection = { name: '(全局)', projectPath: '', profile: null, appid: '' };
+      } else {
+        selection = await resolveInitialProject({
+          args,
+          config,
+          configDir: loaded.configDir,
+          candidates,
+          prompts: interactiveCommand ? prompts : null,
+        });
+      }
+
       if (!selection) {
         warn('未选择项目，已退出');
         return;
       }
-      const plan = interactiveSubcommand
+      const plan = interactiveCommand
         ? await buildInteractivePlanForAction({ action, selection, args, config, cli, prompts, globalOptions, sessionState })
         : await buildNonInteractivePlan({ action, selection, args, config, cli, loaded, globalOptions });
       if (!plan) {
@@ -196,14 +200,13 @@ async function main() {
       currentSelection.appid = currentAppid;
       printContextHeader(currentSelection);
 
-      // 主菜单精简为 9 项，支持 1-9 数字键一键直达；低频工具收在“更多工具”二级菜单。
       const actionChoices = [
         { label: '上传代码', value: 'upload', hint: 'upload' },
-        { label: '自动预览（免扫码直推）', value: 'auto-preview', hint: '直推手机/PC 微信' },
-        { label: '二维码预览（监听变化）', value: 'watch-preview', hint: '终端紧凑二维码' },
+        { label: '自动预览（免扫码直推）', value: 'auto-preview', hint: 'auto-preview · 手机/PC' },
+        { label: '二维码预览', value: 'preview', hint: 'preview · 单次或监听' },
         { label: '构建 npm', value: 'build-npm', hint: 'build-npm' },
         { label: '重建文件监听', value: 'reset-fileutils', hint: 'reset-fileutils' },
-        { label: '清除工具缓存', value: 'cache', hint: '默认编译缓存' },
+        { label: '清除工具缓存', value: 'cache', hint: 'cache · 默认编译缓存' },
         { label: '更多工具 ▸', value: '__more__', hint: '窗口控制 · 登录 · 自动化 · 云开发' },
         { label: '切换项目', value: '__switch__', hint: currentSelection.name },
         { label: '退出', value: '__exit__' },
@@ -265,7 +268,7 @@ async function main() {
 
 async function promptMoreAction(prompts) {
   return prompts.select('更多工具', [
-    { label: '打开项目窗口 (open)', value: 'open', hint: '标准窗口或纯模拟器' },
+    { label: '打开项目窗口 (open)', value: 'open', hint: '标准窗口 · 纯模拟器 · 仅启动工具' },
     { label: '以其他项目打开目录 (open-other)', value: 'open-other', hint: '纯编辑器模式' },
     { label: '关闭当前项目窗口 (close)', value: 'close', hint: '关闭 IDE 中的当前项目' },
     { label: '退出开发者工具进程 (quit)', value: 'quit', hint: '关闭后台常驻工具' },
@@ -335,7 +338,7 @@ async function runSinglePlan({ plan, args, config, cli, prompts, sessionState, i
 }
 
 function isWatchModePlan(plan) {
-  return plan.action === 'watch-preview' || (plan.action === 'auto-preview' && plan.watch);
+  return (plan.action === 'preview' || plan.action === 'auto-preview') && Boolean(plan.watch);
 }
 
 function printContextHeader(selection) {
@@ -486,7 +489,7 @@ async function promptOtherProject({ candidates, config, configDir, prompts, curr
 async function buildNonInteractivePlan({ action, selection, args, config, cli, loaded, globalOptions }) {
   const projectAppid = selection.projectPath
     ? (selection.appid || await readProjectAppid(selection.projectPath).catch(() => ''))
-    : '';
+    : (args.appid || '');
   const packageVersion = selection.projectPath ? await readPackageVersion(selection.projectPath) : '';
   const profileAppids = selection.profile?.appids ?? [];
   const plan = basePlan({
@@ -502,8 +505,8 @@ async function buildNonInteractivePlan({ action, selection, args, config, cli, l
   });
   plan.dryRun = Boolean(args.dryRun);
 
-  if (action === 'upload' || action === 'watch-preview') {
-    if (!projectAppid && !profileAppids.length && !args.appids?.length && !args.customAppid) {
+  if (action === 'upload' || action === 'preview') {
+    if (!projectAppid && !profileAppids.length && !args.appids?.length && !args.appid) {
       throw new Error(`${action} 需要有效 appid，但项目配置与 profile 均未提供`);
     }
   }
@@ -514,12 +517,13 @@ async function buildNonInteractivePlan({ action, selection, args, config, cli, l
     plan.version = args.version || generated;
     plan.description = args.description || config.defaults.description;
     plan.infoOutput = args.infoOutput || '';
-  } else if (action === 'watch-preview') {
-    plan.targets = [args.customAppid ? validateAppids([args.customAppid])[0] : projectAppid || profileAppids[0]];
+  } else if (action === 'preview') {
+    plan.targets = [args.appid ? validateAppids([args.appid])[0] : projectAppid || profileAppids[0]];
     plan.compileCondition = validateCompileCondition(args.compileCondition || '');
     plan.infoOutput = args.infoOutput || '';
     plan.qrFormat = args.qrFormat || 'terminal';
     plan.qrOutput = args.qrOutput || '';
+    plan.watch = Boolean(args.watch);
   } else if (action === 'auto-preview') {
     plan.targets = [projectAppid || profileAppids[0] || selection.name];
     plan.autoPreviewType = normalizeAutoPreviewType(args.autoPreviewType || config.defaults.autoPreviewType);
@@ -543,7 +547,7 @@ async function buildNonInteractivePlan({ action, selection, args, config, cli, l
   } else if (action === 'cloud') {
     plan.cloud = buildCloudPlanNonInteractive({ args });
   } else if (action === 'cache') {
-    const requested = args.cacheTypes?.length ? normalizeCacheTypes(args.cacheTypes) : config.defaults.cacheTypes;
+    const requested = args.clean?.length ? normalizeCacheTypes(args.clean) : config.defaults.cacheTypes;
     plan.cacheTypes = requested;
     if (plan.cacheTypes.length === cacheChoices.length) plan.cacheTypes = ['all'];
   }
@@ -556,7 +560,7 @@ async function buildNonInteractivePlan({ action, selection, args, config, cli, l
 async function buildInteractivePlanForAction({ action, selection, args, config, cli, prompts, globalOptions, sessionState }) {
   const projectAppid = selection.projectPath
     ? (selection.appid || await readProjectAppid(selection.projectPath).catch(() => ''))
-    : '';
+    : (args.appid || '');
   const packageVersion = selection.projectPath ? await readPackageVersion(selection.projectPath) : '';
   const profileAppids = selection.profile?.appids ?? [];
   const plan = basePlan({
@@ -571,14 +575,13 @@ async function buildInteractivePlanForAction({ action, selection, args, config, 
     qrSize: args.qrSize || config.defaults.qrSize,
   });
 
-  if (action === 'upload' || action === 'watch-preview') {
-    if (!projectAppid && !profileAppids.length && !args.appids?.length && !args.customAppid) {
+  if (action === 'upload' || action === 'preview') {
+    if (!projectAppid && !profileAppids.length && !args.appids?.length && !args.appid) {
       fail(`${actionLabel(action)} 需要有效 appid，但当前项目与配置均未提供`);
       return null;
     }
   }
 
-  // 安全本地操作：选中即执行，零多余确认。
   if (action === 'reset-fileutils' || action === 'close' || action === 'islogin') {
     return plan;
   }
@@ -610,7 +613,7 @@ async function buildInteractivePlanForAction({ action, selection, args, config, 
       plan.watch = Boolean(args.watch);
     } else {
       const picked = await prompts.select('自动预览推送方式', [
-        { label: '单次直推手机微信', value: { type: 'mobile', watch: false }, hint: '推荐 · 免扫码' },
+        { label: '单次直推手机微信', value: { type: 'mobile', watch: false }, hint: '官方默认 · 免扫码' },
         { label: '单次直推电脑微信 (PC)', value: { type: 'pc', watch: false }, hint: '适合桌面/小游戏调试' },
         { label: '持续监听并自动推手机微信', value: { type: 'mobile', watch: true }, hint: '产物变化自动重推' },
         { label: '持续监听并自动推电脑微信', value: { type: 'pc', watch: true }, hint: '产物变化自动重推' },
@@ -626,13 +629,17 @@ async function buildInteractivePlanForAction({ action, selection, args, config, 
   if (action === 'open') {
     if (args.pureSimulator) {
       plan.pureSimulator = true;
+    } else if (args.noProject) {
+      plan.projectPath = '';
     } else {
       const mode = await prompts.select('打开方式', [
-        { label: '标准项目窗口', value: false, hint: '打开模拟器与调试器' },
-        { label: '纯模拟器模式 (--pure-simulator)', value: true, hint: '更轻量' },
+        { label: '打开当前项目窗口', value: 'project', hint: '标准模拟器与调试器' },
+        { label: '纯模拟器模式 (--pure-simulator)', value: 'pure', hint: '更轻量' },
+        { label: '仅启动开发者工具（不打开指定项目）', value: 'bare', hint: 'cli open' },
       ], { allowCancel: true, cancelValue: null });
-      if (mode === null) return null;
-      plan.pureSimulator = mode;
+      if (!mode) return null;
+      if (mode === 'pure') plan.pureSimulator = true;
+      if (mode === 'bare') plan.projectPath = '';
     }
     return plan;
   }
@@ -679,7 +686,7 @@ async function buildInteractivePlanForAction({ action, selection, args, config, 
   }
 
   if (action === 'cache') {
-    const defaultTypes = args.cacheTypes?.length ? normalizeCacheTypes(args.cacheTypes) : config.defaults.cacheTypes;
+    const defaultTypes = args.clean?.length ? normalizeCacheTypes(args.clean) : config.defaults.cacheTypes;
     const selected = await prompts.multiSelect('选择要清除的缓存类型', cacheChoices, {
       defaultValues: defaultTypes.includes('all') ? cacheChoices.map((c) => c.value) : defaultTypes,
       allowCancel: true,
@@ -694,10 +701,21 @@ async function buildInteractivePlanForAction({ action, selection, args, config, 
     return plan;
   }
 
-  if (action === 'watch-preview') {
+  if (action === 'preview') {
+    if (args.watch) {
+      plan.watch = true;
+    } else {
+      const mode = await prompts.select('二维码预览方式', [
+        { label: '单次生成终端二维码 (preview)', value: false, hint: '官方默认' },
+        { label: '持续监听文件变化并刷新二维码 (preview --watch)', value: true, hint: '适合配合构建监听' },
+      ], { allowCancel: true, cancelValue: null });
+      if (mode === null) return null;
+      plan.watch = mode;
+    }
+
     const unique = [...new Set([...profileAppids, ...(projectAppid ? [projectAppid] : [])])];
-    if (args.customAppid) {
-      plan.targets = validateAppids([args.customAppid]);
+    if (args.appid) {
+      plan.targets = validateAppids([args.appid]);
     } else if (unique.length === 1) {
       plan.targets = unique;
     } else {
@@ -872,7 +890,7 @@ function plannedCommands(plan) {
         description: plan.description,
         infoOutput: targetInfoOutput(plan.infoOutput, appid, plan.targets.length),
       }));
-    case 'watch-preview': {
+    case 'preview': {
       const appid = plan.targets[0];
       return [previewArgs({
         projectPath: plan.projectPath,
@@ -942,7 +960,7 @@ async function ensureLoginWithRetry(cliPath, prompts, { qrSize = 'small', global
 }
 
 async function executePlan(plan, args, sessionState) {
-  if (plan.action === 'watch-preview' || (plan.action === 'auto-preview' && plan.watch)) {
+  if (isWatchModePlan(plan)) {
     return executeWatchLoop(plan, args);
   }
   if (plan.action === 'upload') return executeTargets(plan, plan.targets);
@@ -974,7 +992,11 @@ async function executePlan(plan, args, sessionState) {
     return outcome;
   }
 
-  const label = plan.action === 'cloud' ? `cloud:${plan.cloud.op}` : plan.action;
+  const label = plan.action === 'cloud'
+    ? `cloud:${plan.cloud.op}`
+    : plan.action === 'preview'
+      ? (plan.targets[0] || 'preview')
+      : plan.action;
   return executeSingle(plan, label, plannedCommands(plan)[0]);
 }
 
@@ -1176,94 +1198,99 @@ function parseArguments(argv) {
   const result = {};
   let index = 0;
 
-  if (argv.length && !argv[0].startsWith('-') && SUBCOMMAND_ACTIONS.has(argv[0])) {
-    result.action = argv[0];
-    result.subcommand = true;
+  if (argv.length && !argv[0].startsWith('-')) {
+    if (!COMMANDS.has(argv[0])) throw new Error(`未知命令: ${argv[0]}（运行 --help 查看全部官方 CLI v2 命令）`);
+    result.command = argv[0];
     index = 1;
+
+    if (result.command === 'cloud') {
+      if (argv[1] === 'env' && argv[2] === 'list') {
+        result.cloudOp = 'env list';
+        index = 3;
+      } else if (argv[1] === 'functions' && ['list', 'info', 'deploy', 'inc-deploy', 'download'].includes(argv[2])) {
+        result.cloudOp = `functions ${argv[2]}`;
+        index = 3;
+      }
+    }
   }
+
+  const take = (key) => {
+    const value = argv[++index];
+    if (value == null) throw new Error(`参数缺少值: ${key}`);
+    return value;
+  };
+
+  const takeList = (key) => {
+    const collected = [];
+    while (index + 1 < argv.length && !argv[index + 1].startsWith('-')) {
+      collected.push(...splitList(argv[++index]));
+    }
+    if (!collected.length) throw new Error(`参数缺少值: ${key}`);
+    return collected;
+  };
 
   for (; index < argv.length; index += 1) {
     const key = argv[index];
-    const take = () => {
-      const value = argv[++index];
-      if (value == null) throw new Error(`参数缺少值: ${key}`);
-      return value;
-    };
+    const isCloud = result.command === 'cloud';
     switch (key) {
-      case '--action':
-        result.action = take();
-        result.subcommand = false;
-        break;
-      case '--profile': result.profile = take(); break;
-      case '--project': result.project = take(); break;
-      case '--build-directory': result.buildDirectory = take(); break;
-      case '--appids': result.appids = splitList(take()); break;
-      case '--version': result.version = take(); break;
-      case '--desc': result.description = take(); break;
-      case '--custom-appid': result.customAppid = take(); break;
-      case '--compile-condition': result.compileCondition = take(); break;
-      case '--cache-types': result.cacheTypes = splitList(take()); break;
-      case '--info-output': result.infoOutput = take(); break;
-      case '--result-json': result.resultJson = take(); break;
-      case '--config': result.config = take(); break;
+      case '--profile': result.profile = take(key); break;
+      case '--project': result.project = take(key); break;
+      case '--no-project': result.noProject = true; break;
+      case '--appid': result.appid = take(key); break;
+      case '--ext-appid': result.extAppid = take(key); break;
+      case '--build-directory': result.buildDirectory = take(key); break;
+      case '--appids': result.appids = takeList(key); break;
+      case '--version': case '-v': result.version = take(key); break;
+      case '--desc': case '-d': result.description = take(key); break;
+      case '--compile-condition': result.compileCondition = take(key); break;
+      case '--clean': case '-c': result.clean = takeList(key); break;
+      case '--info-output': case '-i': result.infoOutput = take(key); break;
+      case '--result-json': result.resultJson = take(key); break;
+      case '--config': result.config = take(key); break;
       case '--dry-run': result.dryRun = true; break;
-      case '--auto-preview-type': result.autoPreviewType = take(); break;
+      case '--auto-preview-type': result.autoPreviewType = take(key); break;
       case '--watch': result.watch = true; break;
-      case '--compile-type': result.compileType = take(); break;
+      case '--compile-type': result.compileType = take(key); break;
       case '--pure-simulator': result.pureSimulator = true; break;
-      case '--other-path': result.otherPath = take(); break;
-      case '--qr-format': result.qrFormat = take(); break;
-      case '--qr-size': result.qrSize = take(); break;
-      case '--qr-output': result.qrOutput = take(); break;
-      case '--result-output': result.resultOutput = take(); break;
-      case '--auto-port': result.autoPort = take(); break;
-      case '--auto-account': result.autoAccount = take(); break;
+      case '--other-path': result.otherPath = take(key); break;
+      case '--qr-format': result.qrFormat = take(key); break;
+      case '--qr-size': result.qrSize = take(key); break;
+      case '--qr-output': case '-o': result.qrOutput = take(key); break;
+      case '--result-output': result.resultOutput = take(key); break;
+      case '--auto-port': result.autoPort = take(key); break;
+      case '--auto-account': result.autoAccount = take(key); break;
       case '--replay-all': result.replayAll = true; break;
-      case '--cloud-op': result.cloudOp = take(); break;
-      case '--env': result.envId = take(); break;
-      case '--names': result.names = splitList(take()); break;
-      case '--paths': result.paths = splitList(take()); break;
-      case '--file': result.file = take(); break;
-      case '--download-path': result.downloadPath = take(); break;
+      case '--env': case '-e': result.envId = take(key); break;
+      case '--names': result.names = takeList(key); break;
+      case '--name': result.name = take(key); break;
+      case '-n':
+        if (result.cloudOp === 'functions inc-deploy' || result.cloudOp === 'functions download') result.name = take(key);
+        else result.names = takeList(key);
+        break;
+      case '--paths': result.paths = takeList(key); break;
+      case '--path': result.funcPath = take(key); break;
+      case '-p':
+        if (result.cloudOp === 'functions inc-deploy' || result.cloudOp === 'functions download') result.funcPath = take(key);
+        else result.paths = takeList(key);
+        break;
+      case '--file': result.file = take(key); break;
+      case '-f':
+        if (isCloud) result.file = take(key);
+        else result.qrFormat = take(key);
+        break;
       case '--remote-npm-install': result.remoteNpmInstall = true; break;
-      case '--port': result.port = take(); break;
-      case '--lang': result.lang = take(); break;
+      case '-r':
+        if (isCloud) result.remoteNpmInstall = true;
+        else result.resultOutput = take(key);
+        break;
+      case '--port': result.port = take(key); break;
+      case '--lang': result.lang = take(key); break;
       case '--debug': result.debug = true; break;
       case '-h': case '--help': result.help = true; break;
       default: throw new Error(`未知参数: ${key}`);
     }
   }
   return result;
-}
-
-function normalizeAction(value) {
-  const aliases = {
-    ap: 'auto-preview',
-    preview: 'watch-preview',
-    watch: 'watch-preview',
-    npm: 'build-npm',
-    reset: 'reset-fileutils',
-  };
-  const action = aliases[value] || value;
-  const supported = new Set([
-    'upload',
-    'auto-preview',
-    'watch-preview',
-    'build-npm',
-    'reset-fileutils',
-    'cache',
-    'open',
-    'open-other',
-    'close',
-    'quit',
-    'login',
-    'islogin',
-    'auto',
-    'auto-replay',
-    'cloud',
-  ]);
-  if (!supported.has(action)) throw new Error(`不支持的操作: ${value}`);
-  return action;
 }
 
 function normalizeAutoPreviewType(value) {
@@ -1316,7 +1343,7 @@ function renderVersion(template, packageVersion) {
 }
 
 function mainActionIndex(action) {
-  const idx = ['upload', 'auto-preview', 'watch-preview', 'build-npm', 'reset-fileutils', 'cache'].indexOf(action);
+  const idx = ['upload', 'auto-preview', 'preview', 'build-npm', 'reset-fileutils', 'cache'].indexOf(action);
   return idx >= 0 ? idx : 0;
 }
 
@@ -1324,7 +1351,7 @@ function actionLabel(action) {
   return ({
     upload: '上传代码',
     'auto-preview': '自动预览（免扫码直推）',
-    'watch-preview': '二维码预览',
+    preview: '二维码预览',
     'build-npm': '构建 npm',
     'reset-fileutils': '重建文件监听',
     cache: '清除缓存',
@@ -1397,33 +1424,42 @@ function assertNodeVersion() {
 }
 
 function printHelp() {
-  console.log(`微信小程序 CLI 助手（Node.js 18+，零依赖方向键交互，全量 CLI v2）
+  console.log(`微信小程序 CLI 助手（Node.js 18+，零依赖方向键交互，1:1 对齐官方 CLI v2）
 
 交互模式:
   node bin/wechat-devtools.mjs
   .\\scripts\\bin\\upload-windows.ps1
 
-快捷子命令:
-  upload        上传代码           [--profile build] [--version 1.0.0] [--desc "说明"]
-  auto-preview  免扫码直推预览(ap) [--auto-preview-type mobile|pc] [--watch]
-  preview       终端二维码监听     [--qr-size small|default] [--compile-condition <json>]
-  build-npm     构建 npm (npm)     [--compile-type miniprogram|plugin]
-  reset         重建文件监听       [--profile build]
-  cache         清除工具缓存       [--cache-types compile|storage|file|network|auth|session|all]
-  open          打开项目窗口       [--pure-simulator]
-  open-other    纯编辑器打开目录   [--other-path <dir>]
-  close         关闭当前项目窗口
-  quit          退出开发者工具进程
-  login         扫码登录           [--qr-format terminal|image|base64] [--qr-size small|default]
-  islogin       检查登录状态
-  auto          开启自动化端口     [--auto-port 9420] [--auto-account <openid>]
-  auto-replay   打开自动化回放     [--replay-all]
-  cloud         云开发管理         --cloud-op env-list|fn-list|fn-info|fn-deploy|fn-inc-deploy|fn-download
+命令（与微信开发者工具 CLI v2 一致）:
+  upload                    上传代码       [-v 1.0.0] [-d "说明"] [-i info.json]
+  preview                   二维码预览     [--watch] [-f terminal|image|base64] [--qr-size small|default]
+  auto-preview              免扫码自动预览 [--auto-preview-type mobile|pc] [--watch] [-i info.json]
+  build-npm                 构建 npm       [--compile-type miniprogram|plugin]
+  reset-fileutils           重建文件监听
+  cache                     清除缓存       [-c|--clean compile|storage|file|network|auth|session|all]
+  open                      启动/打开项目  [--pure-simulator] [--no-project]
+  open-other                纯编辑器打开   [--other-path <dir>]
+  close                     关闭项目窗口
+  quit                      退出开发者工具
+  login                     扫码登录       [-f terminal|image|base64] [--qr-size small|default] [-o path] [-r path]
+  islogin                   检查登录状态
+  auto                      开启自动化     [--auto-port 9420] [--auto-account <openid>]
+  auto-replay               自动化回放     [--replay-all]
+  cloud env list            查看云环境     [--project <dir> | --appid <wx...> [--ext-appid <wx...>]]
+  cloud functions list      查看云函数     -e <envId>
+  cloud functions info      云函数详情     -e <envId> --names fnA fnB
+  cloud functions deploy    部署云函数     -e <envId> --names fnA fnB [-r|--remote-npm-install]
+  cloud functions inc-deploy 增量更新      -e <envId> --name fnA --file index.js
+  cloud functions download  下载云函数     -e <envId> --name fnA --path <dir>
 
-全局透传选项:
-  --port <port>   指定开发者工具 HTTP 服务端口
-  --lang <zh|en>  指定 CLI 输出语言
-  --debug         开启 CLI 调试输出
-  --dry-run       仅预检并打印计划命令，不执行
+全局选项:
+  --profile <name>  配置 profile 或同级自动发现的目录名（如 dev / build）
+  --project <path>  项目路径
+  --appid <wx...>   小程序/第三方平台 AppID
+  --ext-appid <wx..>第三方平台被开发 AppID
+  --port <port>     开发者工具 HTTP 服务端口
+  --lang <zh|en>    CLI 输出语言
+  --debug           开启 CLI 调试输出
+  --dry-run         仅预检并打印计划命令，不执行
   --result-json <path>`);
 }

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const REMOTE_ACTIONS = new Set(['upload', 'watch-preview', 'auto-preview', 'cloud']);
+const REMOTE_ACTIONS = new Set(['upload', 'preview', 'auto-preview', 'cloud']);
 
 export async function assertCliExists(cliPath) {
   try {

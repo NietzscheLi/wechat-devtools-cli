@@ -1,14 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/wechat-devtools.mjs');
 
-test('watch-preview 在文件变化后重新生成预览二维码', { concurrency: false }, async (t) => {
+test('preview 默认执行单次预览并退出', { concurrency: false }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'wx-preview-once-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const project = path.join(root, 'project');
+  await mkdir(project);
+  await writeFile(path.join(project, 'project.config.json'), '{"appid":"wx0038dc54f33137df"}');
+
+  const log = path.join(root, 'cli.log');
+  const cli = path.join(root, 'fake-cli.sh');
+  await writeFile(cli, `#!/bin/sh
+printf '%s\\n' "$*" >> "$WX_FAKE_LOG"
+case "$1" in
+  --version|-V) echo '1.06.2501000' ;;
+  islogin) echo 'true' ;;
+esac
+exit 0
+`);
+  await chmod(cli, 0o755);
+  const config = path.join(root, 'config.json');
+  await writeFile(config, JSON.stringify({
+    cliPath: { macos: cli },
+    projects: [{ name: 'once', path: project, appids: [] }],
+  }));
+
+  const res = spawnSync(process.execPath, [
+    entry, 'preview', '--config', config, '--profile', 'once', '--qr-size', 'small',
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, WX_FAKE_LOG: log },
+  });
+  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
+  const logSource = await readFile(log, 'utf8');
+  const previewLines = logSource.trim().split('\n').filter((line) => line.startsWith('preview '));
+  assert.equal(previewLines.length, 1);
+  assert.match(previewLines[0], /preview --project .*project --qr-format terminal --qr-size small/);
+});
+
+test('preview --watch 在文件变化后重新生成预览二维码', { concurrency: false }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'wx-watch-integration-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const project = path.join(root, 'project');
@@ -35,9 +72,10 @@ exit 0
 
   const child = spawn(process.execPath, [
     entry,
+    'preview',
+    '--watch',
     '--config', config,
     '--profile', 'watch',
-    '--action', 'watch-preview',
   ], {
     env: { ...process.env, WX_FAKE_LOG: log },
     stdio: ['ignore', 'pipe', 'pipe'],

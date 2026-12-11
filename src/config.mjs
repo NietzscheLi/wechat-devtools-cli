@@ -11,7 +11,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   configVersion: 1,
   minimumCliVersion: '1.06.0',
   cliPath: { windows: '', macos: '' },
-  projects: [{ name: 'default', path: '../..', buildDirectory: 'build', searchParents: 5, appids: [] }],
+  projects: [],
   defaults: {
     action: 'upload',
     description: 'miniprogram update',
@@ -30,7 +30,7 @@ const APPID_PATTERN = /^wx[0-9a-f]{16}$/i;
 const ACTIONS = new Set([
   'upload',
   'auto-preview',
-  'watch-preview',
+  'preview',
   'build-npm',
   'reset-fileutils',
   'cache',
@@ -64,40 +64,22 @@ export async function loadConfig(configPath) {
   } catch (error) {
     state = error?.code === 'ENOENT' ? 'missing' : 'invalid';
     if (state === 'invalid') {
-      warnings.push(`配置文件不可用，将回退项目 appid: ${error.message}`);
+      warnings.push(`配置文件不可用，将回退默认配置: ${error.message}`);
     }
   }
-  const config = normalizeConfig(raw, warnings, { state });
+  const config = normalizeConfig(raw, warnings);
   return { config, configPath, configDir: path.dirname(configPath), state, warnings };
 }
 
-export function normalizeConfig(raw, warnings = [], { state = 'loaded' } = {}) {
+export function normalizeConfig(raw, warnings = []) {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   if (source.configVersion != null && source.configVersion !== 1) {
     warnings.push(`未知 configVersion: ${source.configVersion}，按版本 1 尝试解析`);
   }
 
-  const legacyAppids = normalizeAppids(source.appids, warnings, 'appids');
-  const hasLegacyProject = source.project && typeof source.project === 'object';
-  const hasExplicitProjects = Array.isArray(source.projects);
-
-  let projects;
-  if (hasExplicitProjects) {
-    projects = normalizeProjects(source.projects, warnings, { allowEmpty: true });
-  } else if (hasLegacyProject || legacyAppids.length) {
-    const legacyProject = source.project ?? {};
-    projects = normalizeProjects([{
-      name: 'default',
-      path: legacyProject.defaultPath ?? DEFAULT_CONFIG.projects[0].path,
-      buildDirectory: legacyProject.buildDirectory,
-      searchParents: legacyProject.searchParents,
-      appids: legacyAppids,
-    }], warnings, { allowEmpty: false });
-  } else if (state === 'invalid') {
-    projects = structuredClone(DEFAULT_CONFIG.projects);
-  } else {
-    projects = [];
-  }
+  const projects = Array.isArray(source.projects)
+    ? normalizeProjects(source.projects, warnings)
+    : [];
 
   return {
     configVersion: 1,
@@ -141,7 +123,7 @@ export function findProfile(config, name) {
   return config.projects.find((profile) => profile.name === name) ?? null;
 }
 
-function normalizeProjects(rawProjects, warnings, { allowEmpty = true } = {}) {
+function normalizeProjects(rawProjects, warnings) {
   const result = [];
   for (let index = 0; index < rawProjects.length; index += 1) {
     const raw = rawProjects[index] && typeof rawProjects[index] === 'object' ? rawProjects[index] : {};
@@ -152,14 +134,13 @@ function normalizeProjects(rawProjects, warnings, { allowEmpty = true } = {}) {
     }
     result.push({
       name,
-      path: stringOrDefault(raw.path, DEFAULT_CONFIG.projects[0].path),
-      buildDirectory: stringOrDefault(raw.buildDirectory, DEFAULT_CONFIG.projects[0].buildDirectory),
-      searchParents: integerInRange(raw.searchParents, 0, 20, DEFAULT_CONFIG.projects[0].searchParents),
+      path: stringOrDefault(raw.path, '../..'),
+      buildDirectory: stringOrDefault(raw.buildDirectory, 'build'),
+      searchParents: integerInRange(raw.searchParents, 0, 20, 5),
       appids: normalizeAppids(raw.appids, warnings, `projects.${name}.appids`),
     });
   }
-  if (result.length) return result;
-  return allowEmpty ? [] : structuredClone(DEFAULT_CONFIG.projects);
+  return result;
 }
 
 function normalizeAppids(value, warnings, label) {
