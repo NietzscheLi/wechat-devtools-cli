@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+const REMOTE_ACTIONS = new Set(['upload', 'preview', 'auto-preview', 'cloud']);
+
 export async function assertCliExists(cliPath) {
   try {
     await access(cliPath);
@@ -11,8 +13,17 @@ export async function assertCliExists(cliPath) {
   }
 }
 
-export function runCli(cliPath, args, { capture = false, env = process.env, platform = process.platform } = {}) {
-  const invocation = createInvocation(cliPath, args, platform, env);
+export function withGlobalCliOptions(args, { port, lang, debug } = {}) {
+  const result = [...args];
+  if (port != null && String(port).trim() !== '') result.push('--port', String(port).trim());
+  if (lang === 'zh' || lang === 'en') result.push('--lang', lang);
+  if (debug) result.push('--debug');
+  return result;
+}
+
+export function runCli(cliPath, args, { capture = false, env = process.env, platform = process.platform, globalOptions } = {}) {
+  const fullArgs = globalOptions ? withGlobalCliOptions(args, globalOptions) : args;
+  const invocation = createInvocation(cliPath, fullArgs, platform, env);
   const result = spawnSync(invocation.command, invocation.args, {
     encoding: 'utf8',
     env,
@@ -52,14 +63,14 @@ export function assertMinimumVersion(actual, minimum) {
   }
 }
 
-export function ensureLogin(cliPath, { qrFormat = 'terminal', ...options } = {}) {
+export function ensureLogin(cliPath, { qrFormat = 'terminal', qrSize = 'small', ...options } = {}) {
   const first = getLoginState(cliPath, options);
   if (first.state === 'logged-in') return { loggedIn: true, performedLogin: false, raw: first.raw };
   if (first.state === 'error' || first.state === 'unknown') {
     throw new Error(`无法可靠判断登录状态: ${first.raw || '(无输出)'}\n请确认开发者工具已启动并开启 设置 → 安全设置 → 服务端口。`);
   }
 
-  const login = runCli(cliPath, ['login', '--qr-format', qrFormat], options);
+  const login = runCli(cliPath, loginArgs({ qrFormat, qrSize }), options);
   if (login.code !== 0) throw new Error(`登录失败或超时，CLI 退出码: ${login.code}`);
 
   const second = getLoginState(cliPath, options);
@@ -77,9 +88,10 @@ export function getLoginState(cliPath, options = {}) {
   return { state: result.code === 0 ? 'unknown' : 'error', raw, code: result.code };
 }
 
-export function shouldCheckLogin(action, policy = 'always') {
+export function shouldCheckLogin(action, policy = 'remote-only') {
+  if (action === 'login' || action === 'islogin') return false;
   if (policy === 'never') return false;
-  if (policy === 'remote-only') return action === 'upload' || action === 'watch-preview';
+  if (policy === 'remote-only') return REMOTE_ACTIONS.has(action);
   return true;
 }
 
@@ -91,21 +103,67 @@ export function resolveCacheTokens(cliPath, cacheTypes, options = {}) {
   return cacheTypes.map((type) => (type === 'session' ? sessionToken : type));
 }
 
+export function loginArgs({ qrFormat = 'terminal', qrSize = '', qrOutput = '', resultOutput = '' } = {}) {
+  const args = ['login', '--qr-format', qrFormat];
+  if (qrFormat === 'terminal' && qrSize && qrSize !== 'default') args.push('--qr-size', qrSize);
+  if (qrOutput) args.push('--qr-output', qrOutput);
+  if (resultOutput) args.push('--result-output', resultOutput);
+  return args;
+}
+
+export function isLoginArgs() {
+  return ['islogin'];
+}
+
 export function uploadArgs({ projectPath, version, description, infoOutput }) {
   const args = ['upload', '--project', projectPath, '--version', version, '--desc', description];
   if (infoOutput) args.push('--info-output', infoOutput);
   return args;
 }
 
-export function previewArgs({ projectPath, compileCondition, infoOutput }) {
-  const args = ['preview', '--project', projectPath, '--qr-format', 'terminal'];
+export function previewArgs({ projectPath, compileCondition, infoOutput, qrFormat = 'terminal', qrSize = '', qrOutput = '' }) {
+  const args = ['preview', '--project', projectPath, '--qr-format', qrFormat];
+  if (qrFormat === 'terminal' && qrSize && qrSize !== 'default') args.push('--qr-size', qrSize);
+  if (qrOutput) args.push('--qr-output', qrOutput);
   if (compileCondition) args.push('--compile-condition', compileCondition);
   if (infoOutput) args.push('--info-output', infoOutput);
   return args;
 }
 
+export function autoPreviewArgs({ projectPath, autoPreviewType = '', infoOutput = '' }) {
+  const args = ['auto-preview', '--project', projectPath];
+  if (autoPreviewType === 'mobile' || autoPreviewType === 'pc') {
+    args.push('--auto-preview-type', autoPreviewType);
+  }
+  if (infoOutput) args.push('--info-output', infoOutput);
+  return args;
+}
+
+export function buildNpmArgs({ projectPath, compileType = '' }) {
+  const args = ['build-npm', '--project', projectPath];
+  if (compileType === 'miniprogram' || compileType === 'plugin') {
+    args.push('--compile-type', compileType);
+  }
+  return args;
+}
+
+export function openArgs({ projectPath = '', pureSimulator = false } = {}) {
+  const args = ['open'];
+  if (projectPath) args.push('--project', projectPath);
+  if (pureSimulator) args.push('--pure-simulator');
+  return args;
+}
+
+export function openOtherArgs(projectPath) {
+  return ['open-other', '--project', projectPath];
+}
+
 export function closeProjectArgs(projectPath) {
-  return ['close', '--project', projectPath];
+  return projectPath ? ['close', '--project', projectPath] : ['close'];
+}
+
+export function quitArgs() {
+  return ['quit'];
 }
 
 export function resetFileutilsArgs(projectPath) {
@@ -114,6 +172,54 @@ export function resetFileutilsArgs(projectPath) {
 
 export function cacheArgs(projectPath, type) {
   return ['cache', '--clean', type, '--project', projectPath];
+}
+
+export function autoArgs({ projectPath, autoPort = '', autoAccount = '' }) {
+  const args = ['auto', '--project', projectPath];
+  if (autoPort) args.push('--auto-port', String(autoPort));
+  if (autoAccount) args.push('--auto-account', autoAccount);
+  return args;
+}
+
+export function autoReplayArgs({ projectPath, replayAll = false }) {
+  const args = ['auto-replay', '--project', projectPath];
+  if (replayAll) args.push('--replay-all');
+  return args;
+}
+
+export function cloudEnvListArgs(target) {
+  return appendCloudTarget(['cloud', 'env', 'list'], target);
+}
+
+export function cloudFunctionsListArgs({ envId, ...target }) {
+  return appendCloudTarget(['cloud', 'functions', 'list', '--env', envId], target);
+}
+
+export function cloudFunctionsInfoArgs({ envId, names = [], ...target }) {
+  const args = ['cloud', 'functions', 'info', '--env', envId];
+  if (names.length) args.push('--names', ...names);
+  return appendCloudTarget(args, target);
+}
+
+export function cloudFunctionsDeployArgs({ envId, names = [], paths = [], remoteNpmInstall = false, ...target }) {
+  const args = ['cloud', 'functions', 'deploy', '--env', envId];
+  if (remoteNpmInstall) args.push('--remote-npm-install');
+  if (names.length) args.push('--names', ...names);
+  else if (paths.length) args.push('--paths', ...paths);
+  return appendCloudTarget(args, target);
+}
+
+export function cloudFunctionsIncDeployArgs({ envId, name = '', funcPath = '', file, ...target }) {
+  const args = ['cloud', 'functions', 'inc-deploy', '--env', envId];
+  if (name) args.push('--name', name);
+  else if (funcPath) args.push('--path', funcPath);
+  if (file) args.push('--file', file);
+  return appendCloudTarget(args, target);
+}
+
+export function cloudFunctionsDownloadArgs({ envId, name, targetPath, ...target }) {
+  const args = ['cloud', 'functions', 'download', '--env', envId, '--name', name, '--path', targetPath];
+  return appendCloudTarget(args, target);
 }
 
 export function formatCommand(cliPath, args) {
@@ -129,6 +235,16 @@ export function compareVersions(left, right) {
     if (difference !== 0) return Math.sign(difference);
   }
   return 0;
+}
+
+function appendCloudTarget(args, { projectPath = '', appid = '', extAppid = '' } = {}) {
+  if (projectPath) {
+    args.push('--project', projectPath);
+  } else if (appid) {
+    args.push('--appid', appid);
+    if (extAppid) args.push('--ext-appid', extAppid);
+  }
+  return args;
 }
 
 function createInvocation(cliPath, args, platform, env) {

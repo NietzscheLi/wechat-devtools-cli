@@ -52,10 +52,11 @@ exit 0
   const env = { ...process.env, WX_FAKE_LOG: log };
   const resultJson = path.join(root, 'result.json');
   const dry = run([
+    'upload',
     '--config', config,
     '--profile', 'integration',
-    '--action', 'upload',
-    '--version', '1.0.0',
+    '-v', '1.0.0',
+    '-d', 'release note',
     '--result-json', resultJson,
     '--dry-run',
   ], env);
@@ -70,7 +71,7 @@ exit 0
   assert.deepEqual(lines, ['--version']);
 
   await writeFile(log, '');
-  const actual = run(['--config', config, '--profile', 'integration', '--action', 'upload', '--version', '1.0.0'], env);
+  const actual = run(['upload', '--config', config, '--profile', 'integration', '--version', '1.0.0'], env);
   assert.equal(actual.status, 0, `${actual.stdout}\n${actual.stderr}`);
   lines = (await readFile(log, 'utf8')).trim().split('\n');
   const uploadLines = lines.filter((line) => line.startsWith('upload '));
@@ -110,9 +111,12 @@ exit 0
 `);
   await chmod(cli, 0o755);
   const config = path.join(root, 'config.json');
-  await writeFile(config, JSON.stringify({ cliPath: { macos: cli }, project: { defaultPath: project } }));
+  await writeFile(config, JSON.stringify({
+    cliPath: { macos: cli },
+    projects: [{ name: 'default', path: project, appids: [] }],
+  }));
 
-  const result = run(['--config', config, '--action', 'cache', '--cache-types', 'session,compile'], {
+  const result = run(['cache', '--config', config, '--profile', 'default', '-c', 'session,compile'], {
     ...process.env,
     WX_FAKE_LOG: log,
   });
@@ -124,7 +128,7 @@ exit 0
   assert.doesNotMatch(output, /^islogin$/m);
 });
 
-test('reset 快捷子命令不要求有效 appid 且默认跳过登录检测', { concurrency: false }, async (t) => {
+test('reset-fileutils 不要求有效 appid 且默认跳过登录检测', { concurrency: false }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'wx-reset-integration-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const project = path.join(root, 'project');
@@ -145,7 +149,7 @@ exit 0
     projects: [{ name: 'invalid-appid', path: project, appids: [] }],
   }));
 
-  const result = run(['reset', '--config', config, '--profile', 'invalid-appid'], {
+  const result = run(['reset-fileutils', '--config', config, '--profile', 'invalid-appid'], {
     ...process.env,
     WX_FAKE_LOG: log,
   });

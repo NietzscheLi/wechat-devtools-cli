@@ -80,6 +80,26 @@ export async function discoverSiblingProjects(scriptsDir) {
 }
 
 /**
+ * 自动发现项目 project.config.json 中配置的本地云函数目录（cloudfunctionRoot）。
+ */
+export async function discoverCloudFunctions(projectPath) {
+  try {
+    const { value } = await readProjectConfig(projectPath);
+    const rootRel = typeof value.cloudfunctionRoot === 'string' ? value.cloudfunctionRoot.trim() : '';
+    if (!rootRel) return { root: '', functions: [] };
+    const root = path.resolve(projectPath, rootRel);
+    const entries = await readdir(root, { withFileTypes: true });
+    const functions = entries
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b));
+    return { root, functions };
+  } catch {
+    return { root: '', functions: [] };
+  }
+}
+
+/**
  * 合并“同级自动发现项目”与“upload.config.json 配置项目”：
  * - 同一目录按规范化路径去重；配置项可覆写显示名并提供多 AppID 列表
  * - 自动发现的同级目录无需任何配置即可直接展示
