@@ -18,13 +18,37 @@ export const DEFAULT_CONFIG = Object.freeze({
     versionTemplate: '{packageVersion}{separator}{date}-{time}',
     loginPolicy: 'remote-only',
     cacheTypes: ['compile'],
+    qrSize: 'small',
+    autoPreviewType: '',
+    lang: '',
+    port: null,
+    debug: false,
   },
 });
 
 const APPID_PATTERN = /^wx[0-9a-f]{16}$/i;
-const ACTIONS = new Set(['upload', 'watch-preview', 'reset-fileutils', 'cache']);
+const ACTIONS = new Set([
+  'upload',
+  'auto-preview',
+  'watch-preview',
+  'build-npm',
+  'reset-fileutils',
+  'cache',
+  'open',
+  'open-other',
+  'close',
+  'quit',
+  'login',
+  'islogin',
+  'auto',
+  'auto-replay',
+  'cloud',
+]);
 const LOGIN_POLICIES = new Set(['always', 'remote-only', 'never']);
 const CACHE_TYPES = new Set(['storage', 'file', 'session', 'auth', 'network', 'compile', 'all']);
+const QR_SIZES = new Set(['small', 'default']);
+const AUTO_PREVIEW_TYPES = new Set(['mobile', 'pc']);
+const LANGS = new Set(['zh', 'en']);
 
 export function isValidAppid(value) {
   return typeof value === 'string' && APPID_PATTERN.test(value.trim());
@@ -91,6 +115,11 @@ export function normalizeConfig(raw, warnings = [], { state = 'loaded' } = {}) {
         ? source.defaults.loginPolicy
         : DEFAULT_CONFIG.defaults.loginPolicy,
       cacheTypes: normalizeCacheTypes(source.defaults?.cacheTypes, warnings),
+      qrSize: QR_SIZES.has(source.defaults?.qrSize) ? source.defaults.qrSize : DEFAULT_CONFIG.defaults.qrSize,
+      autoPreviewType: AUTO_PREVIEW_TYPES.has(source.defaults?.autoPreviewType) ? source.defaults.autoPreviewType : '',
+      lang: LANGS.has(source.defaults?.lang) ? source.defaults.lang : '',
+      port: integerInRange(source.defaults?.port, 1, 65535, null),
+      debug: Boolean(source.defaults?.debug),
     },
   };
 }
