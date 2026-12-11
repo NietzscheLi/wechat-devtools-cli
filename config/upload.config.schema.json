@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "upload.config.schema.json",
+  "title": "WeChat DevTools CLI Assistant Configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["configVersion"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "configVersion": { "const": 1 },
+    "minimumCliVersion": { "type": "string", "pattern": "^\\d+(\\.\\d+){1,3}$", "default": "1.06.0" },
+    "cliPath": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "windows": { "type": "string" }, "macos": { "type": "string" } }
+    },
+    "projects": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "path"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "path": { "type": "string", "minLength": 1 },
+          "buildDirectory": { "type": "string", "default": "build" },
+          "searchParents": { "type": "integer", "minimum": 0, "maximum": 20, "default": 5 },
+          "appids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^wx[0-9a-fA-F]{16}$" },
+            "default": []
+          }
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "action": { "enum": ["upload", "watch-preview", "reset-fileutils", "cache"], "default": "upload" },
+        "description": { "type": "string", "default": "miniprogram update" },
+        "versionTemplate": { "type": "string", "default": "{packageVersion}{separator}{date}-{time}" },
+        "loginPolicy": { "enum": ["always", "remote-only", "never"], "default": "remote-only" },
+        "cacheTypes": {
+          "type": "array",
+          "items": { "enum": ["storage", "file", "session", "auth", "network", "compile", "all"] },
+          "default": ["compile"]
+        }
+      }
+    }
+  }
+}

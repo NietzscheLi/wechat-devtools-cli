@@ -1,0 +1,17 @@
+{
+  "$schema": "./upload.config.schema.json",
+  "configVersion": 1,
+  "minimumCliVersion": "1.06.0",
+  "cliPath": {
+    "windows": "",
+    "macos": ""
+  },
+  "projects": [],
+  "defaults": {
+    "action": "upload",
+    "description": "miniprogram update",
+    "versionTemplate": "{packageVersion}{separator}{date}-{time}",
+    "loginPolicy": "remote-only",
+    "cacheTypes": ["compile"]
+  }
+}

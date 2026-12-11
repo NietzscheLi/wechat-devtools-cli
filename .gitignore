@@ -1,0 +1,3 @@
+config/upload.config.json
+.release-tmp/
+test/*-result.json
